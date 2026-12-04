@@ -1,0 +1,33 @@
+# Browser sessions and local caches must never be published.
+.edge-cdp-profile/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Generated packages; keep source and the PyInstaller spec instead.
+/build/
+/dist/
+
+# Machine-specific company settings and private configuration.
+servicenow_asset_ui.settings.json
+servicenow_private_config.json
+.agents/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+credentials.json
+*credentials*.json
+*token*.json
+*secret*.json
+*.log
+node_modules/
+.pytest_cache/
+exports/
+private-exports/
