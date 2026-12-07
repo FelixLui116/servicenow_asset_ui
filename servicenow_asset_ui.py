@@ -7254,6 +7254,24 @@ class App:
             win.geometry("850x400")
             win.transient(self.root)
             ttk.Label(win, text=summary, wraplength=810).pack(anchor="w", padx=12, pady=8)
+            copy_text = "\n".join(
+                f"{row.get('number') or '(unavailable)'} | Assigned to: {row.get('assigned_to') or '(unassigned)'}"
+                for row in result["matches"]
+            )
+            copy_box = ttk.Frame(win)
+            copy_box.pack(side="bottom", fill="x", padx=12, pady=(0, 12))
+            copy_text_widget = tk.Text(copy_box, height=min(len(result["matches"]), 6), wrap="none")
+            copy_text_widget.insert("1.0", copy_text)
+            # Read-only, but still selectable for copy and paste.
+            copy_text_widget.bind("<Key>", lambda event: None if (event.state & 0x4 and event.keysym.lower() in ("c", "a")) else "break")
+            copy_text_widget.pack(side="left", fill="x", expand=True)
+
+            def copy_matches():
+                self.root.clipboard_clear()
+                self.root.clipboard_append(copy_text)
+                self.append("Copied matching Ticket Number / Assigned to to clipboard.")
+
+            ttk.Button(copy_box, text="Copy", command=copy_matches).pack(side="right", padx=(8, 0))
             table = self._build_return_cache_table(win)
             for row in result["matches"]:
                 table.insert("", "end", values=tuple(row.get(key) or "(unavailable)" for key in ReturnTicketSessionCache.fields))
