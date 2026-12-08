@@ -6246,6 +6246,39 @@ class App:
         table.heading("serial", text="Serial Number")
         table.heading("requested_for", text="Requested for")
         table.heading("match_excel", text="Match Excel")
+        # Display-only sorting; blank/unreadable values always stay at the bottom.
+        heading_text = {col: table.heading(col, "text") for col in table["columns"]}
+        sort_state = {"column": None, "reverse": False}
+        def sort_key(col, values):
+            if col == "strike":
+                match = re.search(r"\d+", values[1])
+                return int(match[0]) if match else None
+            if col in ("remind", "end"):
+                try:
+                    return datetime.strptime(values[3], "%d/%m/%Y").date()
+                except ValueError:
+                    return None
+            index = table["columns"].index(col)
+            text = str(values[index]).strip()
+            return text.casefold() if text and text != "(unavailable)" else None
+        def apply_sort():
+            col = sort_state["column"]
+            if col is None or not table.winfo_exists():
+                return
+            keyed = [(sort_key(col, table.item(row, "values")), row) for row in table.get_children()]
+            present = sorted((item for item in keyed if item[0] is not None), key=lambda item: item[0], reverse=sort_state["reverse"])
+            missing = [item for item in keyed if item[0] is None]
+            for index, (_, row) in enumerate(present + missing):
+                table.move(row, "", index)
+        def sort_by(col):
+            sort_state["reverse"] = not sort_state["reverse"] if sort_state["column"] == col else False
+            sort_state["column"] = col
+            for name, text in heading_text.items():
+                arrow = (" ▼" if sort_state["reverse"] else " ▲") if name == col else ""
+                table.heading(name, text=text + arrow)
+            apply_sort()
+        for col in table["columns"]:
+            table.heading(col, command=lambda selected=col: sort_by(selected))
         table.column("match_excel", width=95, stretch=False)
         table.column("requested_for", width=155, stretch=False)
         table.column("serial", width=125, stretch=False)
@@ -6312,6 +6345,7 @@ class App:
                             action = "Submitted" if item["number"] in sent_in_window else "Send Email"
                             table.insert("", "end", values=(item["number"], state, refresh_days_remaining(end_date), end_date, item["description"], item.get("serial") or "(unavailable)", action, item.get("requested_for") or "(unavailable)", item.get("match_excel", "")), tags=refresh_warning_tags(state, end_date))
                         count_label.configure(text=f"Tickets: {len(fresh)}")
+                        apply_sort()
                         self.append(f"Refresh ticket list updated: {len(fresh)} tickets")
                     self._ui_queue.put(replace_rows)
                 finally:
@@ -6335,6 +6369,7 @@ class App:
                 table.insert("", "end", values=values, tags=refresh_warning_tags(strike, end_date))
             sent_in_window.add(number)
             count_label.configure(text=f"Tickets: {len(table.get_children())}")
+            apply_sort()
             self.append(f"Device list updated locally: {number} -> {strike}")
         refresh_button.add_ticket_row = add_ticket_row
         def send_selected():
@@ -6424,6 +6459,7 @@ class App:
                                     on_transition(number, updated, data["serial"], values[7])
                             else:
                                 table.item(row, values=(number, strike_state, refresh_days_remaining(saved_end), saved_end, updated, data["serial"], "Submitted", values[7], self._device_excel_match(data["serial"])), tags=refresh_warning_tags(strike_state, saved_end))
+                                apply_sort()
                     self._ui_queue.put(refresh_row)
                 finally:
                     def finished():
