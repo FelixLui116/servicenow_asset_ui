@@ -143,9 +143,15 @@ Browser profiles, sign-in state, caches, generated builds, dependency folders, e
 
 - **Save Old Asset**（在 Read Ticket 之後、Save Ticket 之前；Description 含 Year Refresh 時才做）：
   1. 讀取 ticket 上的舊機序號，用 REST 讀 Warranty expiration。
-  2. 分類：已過保／3 個月內到期／尚餘超過 3 個月；日期缺失不當作已過保。
-  3. 未過保彈 Yes／No；No 即停止，什麼都不更新、不寄信。
-  4. 舊機 Comments 追加 `dd.mm.yyyy - Ticket - 描述 - Await return` 並儲存。
+  2. 分類：已過保／3 個月內到期／尚餘超過 3 個月；舊機日期缺失即停止，不當作已過保。
+  3. 用 REST（唯讀）從 ticket 取得 Requested for 的內部 sys_id，列出此用戶名下全部 hardware（所有分頁）。
+  4. 主視窗右側出現 **Refresh Approval** 面板（主視窗暫時加寬）：
+     - 用戶名稱、設備數量、舊機保固；
+     - 表格：Asset tag、Serial Number、Category、Model、State、Warranty exp.、Warranty status；ticket 舊機以黃色標示；
+     - 提示：舊機不在此用戶名下；用戶還有其他設備（可能有之前更換未歸還的機器）；
+     - 設備清單讀取失敗時顯示「unavailable - NOT zero devices」，仍由使用者決定。
+  5. 一律要按 **Approve** 才繼續；按 **Stop** 即停止，什麼都不更新、不寄信。按下後面板收起，視窗回復原寬度。
+  6. 舊機 Comments 追加 `dd.mm.yyyy - Ticket - 描述 - Await return` 並儲存。
 - **Save Ticket**：只追加 Work notes，不改 Description。
 - **Submit Email**：To 用戶本人 Email；CC 無；有 UPS 用 Delivery，否則 Collection。
 - **Save Notification Status**：ticket Description 加 `[Shipping]`／`[Await Collection]`。此時**不寄 Strike 1**，等確認用戶收到或領取。
@@ -161,6 +167,7 @@ Browser profiles, sign-in state, caches, generated builds, dependency folders, e
 
 | 目前狀態 | 寄出 | End Date | 門檻 |
 |---|---|---|---|
+| 2026-12-09 | Refresh：用戶設備清單 + 右側 Approve 面板 | Refresh 讀取舊機保固後，右側面板列出 Requested for 名下全部 hardware 及保固，按 Approve 才繼續、Stop 停止。取代原本的保固 Yes／No 彈窗；原本已過保會自動繼續，現在一律要按 Approve。 | 模擬測試（面板 UI、REST 查詢用假資料）；未在 ServiceNow 唯讀實測 |
 | 2026-12-09 | README 新增「程式流程」章節 | 依目前程式整理各按鈕與流程；只有文件，程式未改。 | 讀碼整理；未實際執行 |
 | Shipping／Await Collection（確認已收到） | Strike 1 | 今天 + 30 天 | — |
 | Strike 1 | Strike 2 | 保留原日期 | 剩少於 14 天；未達彈 Yes／No |

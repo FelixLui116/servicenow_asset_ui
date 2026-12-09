@@ -2508,6 +2508,56 @@ def read_asset_warranty_rest_api(instance: str, asset_tag: str, browser=None, by
     return read(browser) if browser is not None else with_browser(read)
 
 
+def read_user_hardware_rest(instance: str, ticket_num: str, browser=None) -> dict:
+    """Read-only: list all alm_hardware assigned to the ticket's Requested for (by sys_id)."""
+    number = ticket_num.strip()
+    if not number or re.search(r"[\^\r\n]", number):
+        raise RuntimeError("Invalid ticket number for device lookup.")
+    def read(browser):
+        scope = service_now_rest_scope(browser, instance)
+        return scope.evaluate("""async (number) => {
+            const raw = v => String(v && typeof v === 'object' ? v.value || '' : v || '');
+            const display = v => String(v && typeof v === 'object' ? v.display_value || v.value || '' : v || '');
+            const isId = v => /^[a-f0-9]{32}$/i.test(v);
+            const headers = {Accept:'application/json'};
+            if (typeof g_ck !== 'undefined') headers['X-UserToken'] = g_ck;
+            const get = async (table, query, fields, offset) => {
+                const url = new URL('/api/now/table/' + table, location.origin);
+                url.search = new URLSearchParams({sysparm_query:query, sysparm_fields:fields, sysparm_limit:'200',
+                    sysparm_offset:String(offset), sysparm_display_value:'all', sysparm_exclude_reference_link:'true'});
+                const response = await fetch(url, {method:'GET', credentials:'same-origin', headers, signal:AbortSignal.timeout(30000)});
+                if (!response.ok) throw new Error(table + ' device lookup HTTP ' + response.status);
+                const data = await response.json();
+                if (!Array.isArray(data.result)) throw new Error('Invalid ' + table + ' response');
+                return data.result;
+            };
+            const tasks = await get('sc_task', 'number=' + number,
+                'sys_id,request_item.request.requested_for,request_item.requested_for', 0);
+            if (tasks.length !== 1) throw new Error('Ticket ' + number + ' not found uniquely via REST (' + tasks.length + ').');
+            let field = tasks[0]['request_item.request.requested_for'];
+            if (!isId(raw(field))) field = tasks[0]['request_item.requested_for'];
+            const userId = raw(field);
+            if (!isId(userId)) throw new Error('Requested for internal value unavailable via REST.');
+            const rows = [], seen = new Set();
+            for (let offset=0;;offset+=200) {
+                const page = await get('alm_hardware', 'assigned_to=' + userId + '^ORDERBYsys_id',
+                    'sys_id,asset_tag,serial_number,model_category,model,install_status,substatus,warranty_expiration', offset);
+                for (const row of page) {
+                    const id = raw(row.sys_id);
+                    if (!id || seen.has(id)) throw new Error('Device list changed during pagination; retry.');
+                    seen.add(id);
+                    rows.push({asset_tag:display(row.asset_tag), serial:display(row.serial_number),
+                        category:display(row.model_category), model:display(row.model),
+                        state:display(row.install_status), substate:display(row.substatus),
+                        warranty_expiration:raw(row.warranty_expiration)});
+                }
+                if (page.length < 200) break;
+            }
+            return {user_id:userId, user_name:display(field), rows};
+        }""", number)
+    return read(browser) if browser is not None else with_browser(read)
+
+
 def read_ticket_rest_api(instance: str, ticket_num: str, browser=None) -> dict:
     number = ticket_num.strip().upper()
     if not re.fullmatch(r"[A-Z][A-Z0-9]*\d+", number):
@@ -3967,8 +4017,14 @@ def open_my_task_ticket_and_fill_work_notes(
             warranty = read_asset_warranty_rest_api(instance, requester_serial_number, browser=browser, by_serial=True)
             if confirm_old_asset_warranty is None:
                 raise RuntimeError("Refresh warranty confirmation is unavailable; old asset was not updated.")
-            if not confirm_old_asset_warranty(requester_serial_number, warranty):
-                raise RuntimeError("Refresh cancelled at warranty confirmation; old asset, ticket, Excel and email were not updated.")
+            # Read-only device review; a failed read is shown as unavailable, never as zero devices.
+            try:
+                user_devices = read_user_hardware_rest(instance, ticket_num, browser=browser)
+            except Exception as exc:
+                user_devices = {"error": str(exc), "rows": []}
+            user_devices["ticket"] = ticket_num
+            if not confirm_old_asset_warranty(requester_serial_number, warranty, user_devices):
+                raise RuntimeError("Refresh stopped at device approval; old asset, ticket, Excel and email were not updated.")
             refresh_description_note = description_note.strip()
             if refresh_description_note and not refresh_description_note.endswith("-"):
                 refresh_description_note += " -"
@@ -5484,6 +5540,7 @@ class App:
         pad = {"padx": 10, "pady": 8}
         container = ttk.Frame(self.root)
         container.pack(fill="both", expand=True)
+        self._main_container = container
         self.main_canvas = tk.Canvas(container, highlightthickness=0, borderwidth=0)
         scrollbar = ttk.Scrollbar(container, orient="vertical", command=self.main_canvas.yview)
         self.main_canvas.configure(yscrollcommand=scrollbar.set)
@@ -5936,28 +5993,92 @@ class App:
         result = self._run_new_starter_flow(click_update_after_fill=True, refresh_mode=True)
         self._append_new_starter_flow_result(result, testing_mode=False)
 
-    def _confirm_refresh_warranty(self, serial_number: str, record: dict) -> bool:
-        expiry, status, not_expired = classify_asset_warranty(record)
+    def _confirm_refresh_warranty(self, serial_number: str, record: dict, devices: dict | None = None) -> bool:
+        expiry, status, _not_expired = classify_asset_warranty(record)
         self.append(f"Old asset {serial_number} | Warranty expiration: {expiry} | {status}")
-        if not not_expired:
-            return True
-        confirmed = threading.Event()
+        devices = devices or {"error": "Device list was not read.", "rows": []}
+        if devices.get("error"):
+            self.append("ERROR: User device list unavailable (not zero devices): " + devices["error"])
+        else:
+            self.append(f"Requested for {devices.get('user_name') or '-'}: {len(devices['rows'])} assigned hardware record(s).")
+        self.append("Waiting for Approve / Stop in the right-side Refresh Approval panel...")
+        decided = threading.Event()
         answer = {"proceed": False}
-        def ask():
-            try:
-                if self.root.winfo_exists():
-                    answer["proceed"] = messagebox.askyesno(
-                        "Refresh - Warranty confirmation",
-                        f"Old asset: {serial_number}\nWarranty expiration: {expiry}\n{status}\n\n"
-                        "\u4fdd\u990a\u5c1a\u672a\u5230\u671f\uff0c\u662f\u5426\u7e7c\u7e8c\u57f7\u884c Refresh\uff1f\n"
-                        "Yes: Continue Refresh.\nNo: Stop without updating or sending email.",
-                        parent=self.root, default=messagebox.NO,
-                    )
-            finally:
-                confirmed.set()
-        self._ui_queue.put(ask)
-        confirmed.wait()
+        def show():
+            if not self.root.winfo_exists():
+                decided.set()
+                return
+            self._show_refresh_approval_panel(serial_number, expiry, status, devices, answer, decided)
+        self._ui_queue.put(show)
+        decided.wait()
+        self.append("Refresh approval: " + ("Approved - continuing." if answer["proceed"] else "Stopped - nothing updated."))
         return answer["proceed"]
+
+    def _show_refresh_approval_panel(self, serial_number, expiry, status, devices, answer, decided):
+        self.root.update_idletasks()
+        width, height = self.root.winfo_width(), self.root.winfo_height()
+        panel = ttk.LabelFrame(self.root, text=f"Refresh Approval - {devices.get('ticket') or ''}")
+        panel.pack(side="right", fill="both", padx=(0, 8), pady=8, before=self._main_container)
+        self.root.geometry(f"{max(width, min(width + 620, self.root.winfo_screenwidth() - 40))}x{height}")
+        old_key = normalize_serial_number(serial_number)
+        rows = devices.get("rows") or []
+        if devices.get("error"):
+            summary = f"Device list unavailable - this is NOT zero devices.\n{devices['error']}"
+        else:
+            summary = f"Requested for: {devices.get('user_name') or '-'} | Devices assigned: {len(rows)}"
+        ttk.Label(panel, text=summary, wraplength=580, justify="left").pack(anchor="w", padx=8, pady=(6, 2))
+        ttk.Label(panel, text=f"Old asset (ticket): {serial_number} | Warranty expiration: {expiry} | {status}",
+                  wraplength=580, justify="left").pack(anchor="w", padx=8, pady=2)
+        warnings = []
+        if not devices.get("error"):
+            if old_key not in {normalize_serial_number(r.get("serial")) for r in rows}:
+                warnings.append("Old asset Serial Number is not assigned to this user.")
+            others = [r for r in rows if normalize_serial_number(r.get("serial")) != old_key]
+            if others:
+                warnings.append(f"{len(others)} other device(s) assigned - check for unreturned devices from earlier replacements.")
+        for text in warnings:
+            tk.Label(panel, text="! " + text, fg="#9c5700", anchor="w", justify="left", wraplength=580).pack(anchor="w", padx=8, pady=1)
+        box = ttk.Frame(panel)
+        box.pack(fill="both", expand=True, padx=8, pady=6)
+        columns = ("asset_tag", "serial", "category", "model", "state", "warranty", "warranty_status")
+        table = ttk.Treeview(box, columns=columns, show="headings", height=12)
+        for key, label, col_width in zip(columns,
+                ("Asset tag", "Serial Number", "Category", "Model", "State", "Warranty exp.", "Warranty status"),
+                (90, 95, 80, 120, 80, 80, 110)):
+            table.heading(key, text=label)
+            table.column(key, width=col_width, stretch=key == "model")
+        table.tag_configure("old_asset", background="#fff2cc")
+        for row in rows:
+            try:
+                row_expiry, row_status, _ = classify_asset_warranty(row)
+            except RuntimeError:
+                row_expiry, row_status = "(no date)", "No warranty date"
+            state = row.get("state") or ""
+            if row.get("substate"):
+                state += f" / {row['substate']}"
+            is_old = normalize_serial_number(row.get("serial")) == old_key
+            table.insert("", "end", values=(row.get("asset_tag") or "", row.get("serial") or "", row.get("category") or "",
+                                            row.get("model") or "", state, row_expiry, row_status + (" (ticket old asset)" if is_old else "")),
+                         tags=("old_asset",) if is_old else ())
+        xscroll = ttk.Scrollbar(box, orient="horizontal", command=table.xview)
+        yscroll = ttk.Scrollbar(box, orient="vertical", command=table.yview)
+        table.configure(xscrollcommand=xscroll.set, yscrollcommand=yscroll.set)
+        yscroll.pack(side="right", fill="y")
+        xscroll.pack(side="bottom", fill="x")
+        table.pack(fill="both", expand=True)
+        def finish(proceed):
+            if decided.is_set():
+                return
+            answer["proceed"] = proceed
+            panel.destroy()
+            if self.root.winfo_exists():
+                self.root.geometry(f"{width}x{self.root.winfo_height()}")
+            decided.set()
+        buttons = ttk.Frame(panel)
+        buttons.pack(fill="x", padx=8, pady=(0, 8))
+        ttk.Label(buttons, text="Stop = nothing updated, no email.").pack(side="left")
+        ttk.Button(buttons, text="Stop", command=lambda: finish(False)).pack(side="right", padx=(6, 0))
+        ttk.Button(buttons, text="Approve", command=lambda: finish(True)).pack(side="right")
 
     def _run_new_starter_flow(self, click_update_after_fill: bool, refresh_mode: bool = False):
         instance = self.instance_var.get().strip().rstrip("/")
