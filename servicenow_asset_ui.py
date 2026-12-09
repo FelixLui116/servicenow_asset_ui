@@ -7314,7 +7314,8 @@ class App:
         elif result["unavailable_count"]:
             messagebox.showwarning("Return ticket check - Incomplete", summary + "\nNo match in the tickets that could be read; this is not a confirmed no-match result.", parent=self.root)
         else:
-            messagebox.showinfo("Return ticket check", summary + "\nNo matching ticket found with the configured group/description/state filters. No tickets were modified; no emails sent.", parent=self.root)
+            # Confirmed no-match: record in Status only, no popup.
+            self.append("Return ticket check: no matching ticket found. " + summary)
 
     def on_excel_testing(self):
         self.run_action("Testing Excel web update...", self._excel_web_testing)
