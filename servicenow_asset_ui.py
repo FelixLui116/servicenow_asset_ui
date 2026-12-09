@@ -3496,6 +3496,7 @@ def open_my_task_ticket_and_fill_work_notes(
     progress=None,
     confirm_old_asset_warranty=None,
     resolve_manager_email: bool = True,
+    before_save_ticket=None,
 ):
     def _run(browser):
         if not my_task_link:
@@ -4042,6 +4043,11 @@ def open_my_task_ticket_and_fill_work_notes(
                 progress("Save Old Asset", "done")
         elif refresh_mode and progress:
             progress("Save Old Asset", "skipped")
+
+        # Runs before the ticket Update (e.g. New Kit Excel); a failure here leaves the ticket unsaved.
+        if before_save_ticket is not None:
+            before_save_ticket(description_note, bool(refresh_asset_comment_line))
+            page.bring_to_front()
 
         if progress:
             progress("Save Ticket", "running")
@@ -6087,7 +6093,7 @@ class App:
         ticket_num = self.new_start_ticket_var.get().strip()
         flow_name = "Refresh" if refresh_mode else "New Starter"
         steps = ["Validate Inputs", "Read Ticket"] + (["Save Old Asset"] if refresh_mode else []) + [
-            "Save Ticket", "Update Excel", "Edit New Asset", "Save New Asset", "Submit Email", "Save Notification Status",
+            "Update Excel", "Save Ticket", "Edit New Asset", "Save New Asset", "Submit Email", "Save Notification Status",
         ]
         def publish(title, states, message):
             self._ui_queue.put(lambda: self._render_progress(flow_name, title, states, message))
@@ -6102,6 +6108,27 @@ class App:
         ticket_update_enabled = bool(click_update_after_fill and CURRENT_OPTION_NEW_STARTER_UPDATE_TICKET)
         requester_details = {}
         ups_number = self.new_start_ups_number_var.get().strip()
+        excel_result = {"target": ""}
+        def update_new_kit_excel(description_note, old_asset_saved):
+            self.progress_step("Update Excel")
+            if not CURRENT_OPTION_NEW_STARTER_UPDATE_NEW_KIT_EXCEL:
+                self.progress_step("Update Excel", "skipped")
+                return
+            try:
+                excel_result["target"] = _run_excel_new_kit_update(
+                    serial_number,
+                    ticket_num,
+                    description_note,
+                    CURRENT_NEW_KIT_ISSUED_BY,
+                    ups_number=ups_number,
+                )
+            except Exception as exc:
+                done = "Old asset Comments already saved. " if old_asset_saved else ""
+                raise RuntimeError(
+                    f"New Kit Excel update failed. {done}Ticket NOT saved, new asset NOT updated, no email sent. "
+                    "Check the Excel row before rerunning. " + str(exc)
+                ) from exc
+            self.progress_step("Update Excel", "done")
         ticket_title, ticket_url, work_note_text, description_note, _description_user, refresh_check_text, refresh_check_matched, requester_serial_number, requester_serial_number_debug, refresh_asset_comment_line, refresh_asset_title, refresh_asset_url, requester_email, requester_location, requester_job_function, requester_job_function_debug = open_my_task_ticket_and_fill_work_notes(
             ticket_num,
             CURRENT_MY_TASK_LIST_URL,
@@ -6116,8 +6143,9 @@ class App:
             progress=self.progress_step,
             confirm_old_asset_warranty=self._confirm_refresh_warranty if refresh_mode else None,
             resolve_manager_email=send_email_enabled,
+            before_save_ticket=update_new_kit_excel,
         )
-        excel_target = ""
+        excel_target = excel_result["target"]
         self.last_new_start_email_details = {
             "email": requester_email,
             "manager": requester_details.get("manager", ""),
@@ -6126,16 +6154,6 @@ class App:
             "full_name": requester_details.get("full_name", ""),
             "gpid": requester_details.get("gpid", ""),
         }
-        self.progress_step("Update Excel")
-        if CURRENT_OPTION_NEW_STARTER_UPDATE_NEW_KIT_EXCEL:
-            excel_target = _run_excel_new_kit_update(
-                serial_number,
-                ticket_num,
-                description_note,
-                CURRENT_NEW_KIT_ISSUED_BY,
-                ups_number=ups_number,
-            )
-        self.progress_step("Update Excel", "done" if CURRENT_OPTION_NEW_STARTER_UPDATE_NEW_KIT_EXCEL else "skipped")
         self.progress_step("Edit New Asset")
         record_title, record_url = open_asset_record(instance, serial_number)
         asset_location_after_assigned = ""

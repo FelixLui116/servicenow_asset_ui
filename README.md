@@ -123,11 +123,11 @@ Browser profiles, sign-in state, caches, generated builds, dependency folders, e
 
 1. **Validate Inputs**：檢查 Serial Number、Ticket Num。
 2. **Read Ticket**：在 SN MyTask List 開啟 ticket，讀取 Description、Requested for、Email、Manager、GPID、Location、Job Function、Site。
-3. **Save Ticket**：
+3. **Update Excel**：New Kit Excel，B 欄對照新機序號，寫入 C 日期、D Ticket、E Notes、F Issued By、G UPS（有值才寫）。失敗即停止：ticket 不儲存、新機不改、不寄信。
+4. **Save Ticket**：
    - Work notes 追加 `Assign Laptop: 新機序號`；有 UPS 時再加 `UPS tracking number: …`。
    - Description 前加 `[Shipping]`（有 UPS）或 `[Await collection]`。
    - 按 Update 儲存 ticket。
-4. **Update Excel**：New Kit Excel，B 欄對照新機序號，寫入 C 日期、D Ticket、E Notes、F Issued By、G UPS（有值才寫）。
 5. **Edit New Asset**：State → In use、Assigned to（用 Email reference，失敗可用 GPID）、Deployment Locale（依 Location／Job Function 對應表）、Comments 追加 `dd.mm.yyyy - Ticket - 描述`。
 6. **Save New Asset**：先核對畫面上的 Serial Number／Asset Tag 與輸入一致，再按 Update。
 7. **Submit Email**（勾選 **Send Email (Refresh / New Starter)** 時）：
@@ -141,7 +141,7 @@ Browser profiles, sign-in state, caches, generated builds, dependency folders, e
 
 與 New Starter 共用上面的流程，另外：
 
-- **Save Old Asset**（在 Read Ticket 之後、Save Ticket 之前；Description 含 Year Refresh 時才做）：
+- **Save Old Asset**（在 Read Ticket 之後、Update Excel 之前；Description 含 Year Refresh 時才做）：
   1. 讀取 ticket 上的舊機序號，用 REST 讀 Warranty expiration。
   2. 分類：已過保／3 個月內到期／尚餘超過 3 個月；舊機日期缺失即停止，不當作已過保。
   3. 用 REST（唯讀）從 ticket 取得 Requested for 的內部 sys_id，列出此用戶名下全部 hardware（所有分頁）。
@@ -167,6 +167,7 @@ Browser profiles, sign-in state, caches, generated builds, dependency folders, e
 
 | 目前狀態 | 寄出 | End Date | 門檻 |
 |---|---|---|---|
+| 2026-12-09 | New Starter／Refresh：Update Excel 改在 Save Ticket 之前 | 順序改為 Read Ticket →（Refresh：Save Old Asset）→ Update Excel → Save Ticket → 新機 → 寄信。Excel 失敗時 ticket 不儲存，錯誤訊息列出已完成的步驟。 | 模擬測試（以假函式驗證呼叫順序）；未實測 |
 | 2026-12-09 | Refresh：用戶設備清單 + 右側 Approve 面板 | Refresh 讀取舊機保固後，右側面板列出 Requested for 名下全部 hardware 及保固，按 Approve 才繼續、Stop 停止。取代原本的保固 Yes／No 彈窗；原本已過保會自動繼續，現在一律要按 Approve。 | 模擬測試（面板 UI、REST 查詢用假資料）；未在 ServiceNow 唯讀實測 |
 | 2026-12-09 | README 新增「程式流程」章節 | 依目前程式整理各按鈕與流程；只有文件，程式未改。 | 讀碼整理；未實際執行 |
 | Shipping／Await Collection（確認已收到） | Strike 1 | 今天 + 30 天 | — |
