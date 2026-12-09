@@ -67,6 +67,37 @@ def strike_email_body(kind: str, deadline: str, old_serial: str = "", ticket_num
     return content + "\n\nRegards\n" + signature
 
 
+OFFBOARDING_SUBJECT = "ACTION REQUIRED: IT Equipment - Offboarding Process"
+
+
+def offboarding_email_body(leaver_name: str, leave_date: str, equipment: list[str], line_manager: str) -> str:
+    items = "\n".join(f"• {item.strip()}" for item in equipment if item.strip()) or "• [Equipment]"
+    return (
+        f"Hi {leaver_name}\n"
+        f"As a result of the HR offboarding process, we have been notified that you will be leaving PepsiCo on {leave_date}.\n"
+        "Our records show you still have:\n\n"
+        f"{items}\n\n"
+        "**Action Required**\n\n"
+        "• Please ensure that you return any PepsiCo owned IT equipment on or before your final day\n"
+        "• This includes any laptops, mobile phones, tablets, and peripheral IT equipment such as laptop chargers\n\n"
+        "**How to Return Equipment**\n\n"
+        "• Equipment can be passed back to the IT team based in One Station Hill, Reading or Beaumont Park, Leicester either in person or via courier/shipping\n"
+        "• If using a courier, please address any packages to the Field Service Engineers based at either of these sites\n"
+        "• Alternatively, you can pass this equipment to your Line Manager to arrange a return if mutually agreed between you\n\n"
+        "**Corporate Mobile Phone**\n\n"
+        "• If you are returning a corporate mobile phone, please ensure you complete the below actions:\n\n"
+        "1. [Sign out](https://support.apple.com/en-us/104958) of your iCloud Account\n"
+        "2. [Reset your device](https://support.apple.com/en-us/108931) back to factory settings\n\n"
+        "**What Happens if Equipment is not Returned**\n"
+        f"If we have not received the IT equipment within 30 days of the leave date, it will be assigned to {line_manager} within the Asset Management Database. "
+        "This ensures that the equipment is assigned to an active user until it is returned. "
+        "If the equipment is being used by another employee, please reply to this email with the new user details so that our records can be updated appropriately.\n"
+        "If you have any questions or queries regarding this information, please reply to this email.\n"
+        "Many thanks,\n"
+        "Field Service Engineers"
+    )
+
+
 def new_start_email_body(first_name: str, full_name: str, site: str, shipping: bool = False, manager_first_name: str = "{Requestor manager first name}") -> str:
     signature = REFRESH_EMAIL_ADVICE.split("\n\nRegards\n", 1)[1]
     if shipping:
@@ -103,6 +134,8 @@ def open_outlook_draft(recipient: str, subject: str, body: str, send: bool = Fal
         raise RuntimeError("PepsiCo email logo is missing from assets.")
     formatted = html.escape(body).replace(private_value('servicenow_asset_ui_py_163_939d46f9', 'User'), private_value('servicenow_asset_ui_py_163_8f9d1474', '<strong>User</strong>'))
     formatted = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", formatted)
+    # Markdown-style links: [text](https://...) -> clickable link (https only).
+    formatted = re.sub(r"\[([^\[\]\n]+)\]\((https://[^\s()<>\"]+)\)", r'<a href="\2">\1</a>', formatted)
     formatted = formatted.replace("{image}", '<img src="cid:pepsico-helper-logo" width="227" height="69" alt="PepsiCo">')
     formatted = '<html><body style="font-family:Calibri,Arial,sans-serif;font-size:11pt">' + formatted.replace("\n", "<br>") + '</body></html>'
     payload = base64.b64encode(json.dumps({"to": recipient, "cc": cc.strip(), "subject": subject, "html": formatted, "logo": str(EMAIL_LOGO_PATH) if include_logo else ""}).encode("utf-8")).decode("ascii")
@@ -5162,6 +5195,8 @@ class App:
         email_menu.add_command(label="Strike 0 (content pending)", state="disabled")
         for kind in STRIKE_TEMPLATES:
             email_menu.add_command(label=kind, command=lambda selected=kind: self.open_email_template(selected))
+        email_menu.add_separator()
+        email_menu.add_command(label="Offboarding Process", command=self.open_offboarding_email_template)
         menubar.add_cascade(label="Email Templates", menu=email_menu)
         reference_menu = tk.Menu(menubar, tearoff=0)
         reference_menu.add_command(
@@ -5339,6 +5374,60 @@ class App:
                 open_outlook_draft(*values, cc=cc_value)
                 self.append("New Start Outlook draft opened with Requestor manager in CC.")
             self.run_action("Opening New Start email draft...", create_new_start_draft)
+        buttons = ttk.Frame(win)
+        buttons.grid(row=9, column=0, columnspan=2, sticky="e", padx=12, pady=10)
+        ttk.Button(buttons, text="Preview / Refresh", command=preview).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Open Outlook Draft", command=draft).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Close", command=win.destroy).pack(side="left", padx=6)
+        preview()
+
+    def open_offboarding_email_template(self):
+        win = tk.Toplevel(self.root)
+        win.title("Offboarding Process")
+        win.geometry("860x820")
+        win.transient(self.root)
+        win.columnconfigure(1, weight=1)
+        win.rowconfigure(8, weight=1)
+        recipient = tk.StringVar()
+        cc = tk.StringVar()
+        leaver = tk.StringVar()
+        leave_date = tk.StringVar()
+        manager = tk.StringVar()
+        subject = tk.StringVar(value=OFFBOARDING_SUBJECT)
+        for row, (label, variable) in enumerate((
+            ("To", recipient), ("CC (separate addresses with ;)", cc), ("Leaver Name", leaver),
+            ("Leave date (e.g. 23 December 2026)", leave_date), ("Line Manager", manager), ("Subject", subject),
+        )):
+            ttk.Label(win, text=label).grid(row=row, column=0, sticky="w", padx=12, pady=5)
+            ttk.Entry(win, textvariable=variable).grid(row=row, column=1, sticky="we", padx=12, pady=5)
+        ttk.Label(win, text="Equipment (one item per line)").grid(row=6, column=0, sticky="nw", padx=12, pady=5)
+        equipment = tk.Text(win, height=4, wrap="none")
+        equipment.grid(row=6, column=1, sticky="we", padx=12, pady=5)
+        ttk.Label(win, text="Content is editable. Preview / Refresh regenerates content from the fields above.").grid(
+            row=7, column=0, columnspan=2, sticky="w", padx=12, pady=5
+        )
+        body = tk.Text(win, wrap="word", padx=10, pady=10)
+        body.grid(row=8, column=0, columnspan=2, sticky="nsew", padx=12, pady=8)
+        placeholders = ("[Leaver Name]", "[Leave Date]", "[Line Manager]", "[Equipment]")
+        def preview():
+            body.delete("1.0", "end")
+            body.insert("1.0", offboarding_email_body(
+                leaver.get().strip() or "[Leaver Name]",
+                leave_date.get().strip() or "[Leave Date]",
+                equipment.get("1.0", "end-1c").splitlines(),
+                manager.get().strip() or "[Line Manager]",
+            ))
+        def draft():
+            text = body.get("1.0", "end-1c")
+            if not recipient.get().strip() or not subject.get().strip() or not text.strip() or any(token in text for token in placeholders):
+                self.append("ERROR: Fill To, Leaver Name, Leave date, Line Manager and Equipment before opening draft.")
+                return
+            values = (recipient.get().strip(), subject.get().strip(), text)
+            cc_value = cc.get().strip()
+            def create_offboarding_draft():
+                open_outlook_draft(*values, cc=cc_value)
+                self.append("Offboarding Outlook draft opened. Review and send in Outlook.")
+            self.run_action("Opening Offboarding email draft...", create_offboarding_draft)
         buttons = ttk.Frame(win)
         buttons.grid(row=9, column=0, columnspan=2, sticky="e", padx=12, pady=10)
         ttk.Button(buttons, text="Preview / Refresh", command=preview).pack(side="left", padx=6)
